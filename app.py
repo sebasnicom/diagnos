@@ -145,6 +145,8 @@ with tabs[1]:
 def tabla_por(dff, dim, corte):
     filas = []
     for v, g in dff.groupby(dim):
+        if v == "Sin informar":
+            continue   # registros sin departamento: no forman un grupo real
         k = m.indicadores(g, corte, con_brecha=False)
         k[dim] = v
         filas.append(k)
@@ -181,7 +183,8 @@ with tabs[2]:
             return [""] * len(col)
         return ["background-color: #F8D7D7" if m.estado_kpi(clave, v, umbrales) == "alerta" else "" for v in col]
 
-    st.dataframe(vista.style.apply(colorear).format(precision=1), hide_index=True, use_container_width=True)
+    vista = vista[vista["Departamento"] != "Sin informar"]
+    st.dataframe(vista.style.apply(colorear).format(precision=1, decimal=","), hide_index=True, use_container_width=True)
 
 # ---------------------------------------------------------------------------
 # 4. DASHBOARD
@@ -203,7 +206,7 @@ with tabs[3]:
     fig.add_hline(y=umbrales[kpi], line_dash="dash", line_color="#D64545", annotation_text="Umbral")
     fig.add_hline(y=emp[kpi], line_dash="dot", line_color="#555555", annotation_text="Media",
                   annotation_position="bottom right")
-    fig.update_layout(height=420, legend_title_text="", margin=dict(t=30))
+    fig.update_layout(height=420, legend_title_text="", margin=dict(t=30), separators=",.")
     st.plotly_chart(fig, use_container_width=True)
     st.caption("Las barras grises tienen menos de 10 personas: Diagnos no saca conclusiones de ellas.")
 
@@ -217,7 +220,7 @@ with tabs[3]:
     fig2 = px.scatter(g2, x=eje_x, y=eje_y, size="n", text=dim, size_max=40,
                       labels={eje_x: m.KPIS[eje_x]["nombre"], eje_y: m.KPIS[eje_y]["nombre"]})
     fig2.update_traces(textposition="top center", marker_color="#3B7DD8")
-    fig2.update_layout(height=420)
+    fig2.update_layout(height=420, separators=",.")
     st.plotly_chart(fig2, use_container_width=True)
     st.caption("Cada burbuja es un grupo (tamaño = nº de personas). Que dos indicadores vayan juntos "
                "**no demuestra** que uno cause el otro.")
@@ -226,29 +229,34 @@ with tabs[3]:
     with f1:
         st.subheader("Motivos de salida")
         ini, fin = m.periodo(pd.Timestamp(corte))
-        sal = dff[dff["Fecha_Baja"].between(ini, fin) & dff["fiable_rotacion"]]
+        sal = dff[dff["Fecha_Baja"].between(ini, fin) & dff["fiable_rotacion"] & (dff["Departamento"] != "Sin informar")]
         if len(sal):
             mot = sal.groupby([dim, "Motivo_Salida"]).size().reset_index(name="Salidas")
             fig3 = px.bar(mot, x="Salidas", y=dim, color="Motivo_Salida", orientation="h",
                           labels={dim: m.et(dim), "Motivo_Salida": "Motivo"})
-            fig3.update_layout(height=380, legend_title_text="")
+            fig3.update_layout(height=380, legend_title_text="", separators=",.")
             st.plotly_chart(fig3, use_container_width=True)
         else:
             st.info("No hay salidas en el periodo.")
     with f2:
         st.subheader("Composición del eNPS")
         r = dff.dropna(subset=["Recomendaria_0_10"]).copy()
+        r = r[r[dim] != "Sin informar"]
+        tam = r.groupby(dim).size()
+        r = r[r[dim].isin(tam[tam >= m.MUESTRA_MIN].index)]   # solo grupos con al menos 10 respuestas
         r["Tipo"] = pd.cut(r["Recomendaria_0_10"], [-1, 6, 8, 10], labels=["Detractores (0-6)", "Pasivos (7-8)", "Promotores (9-10)"])
         comp = (r.groupby([dim, "Tipo"], observed=False).size() / r.groupby(dim).size() * 100).reset_index(name="%")
         fig4 = px.bar(comp, x="%", y=dim, color="Tipo", orientation="h", labels={dim: m.et(dim)},
                       color_discrete_map={"Detractores (0-6)": "#D64545", "Pasivos (7-8)": "#CFCFCF", "Promotores (9-10)": "#2E9E5B"})
-        fig4.update_layout(height=380, legend_title_text="")
+        fig4.update_layout(height=380, legend_title_text="", separators=",.")
         st.plotly_chart(fig4, use_container_width=True)
+        st.caption("Solo grupos con al menos 10 respuestas.")
 
     st.subheader("Equidad salarial por nivel")
     br = m.brecha_por_nivel(dff)
     if len(br):
-        st.dataframe(br.style.format({"Salario medio H": "{:,.0f} €", "Salario medio M": "{:,.0f} €", "Brecha (%)": "{:.1f}"}),
+        st.dataframe(br.style.format({"Salario medio H": lambda v: m.fmt(v, 0, "€"), "Salario medio M": lambda v: m.fmt(v, 0, "€"),
+                                      "Brecha (%)": lambda v: m.fmt(v, 1, "%")}),
                      hide_index=True, use_container_width=True)
         st.caption("Brecha positiva = los hombres cobran más; negativa = las mujeres cobran más. Solo niveles con ≥ 5 personas de cada género.")
     else:

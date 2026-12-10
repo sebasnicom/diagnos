@@ -307,6 +307,8 @@ def _segmentos(df):
         if df[d].nunique() < 2:
             continue
         for v, g in df.groupby(d):
+            if v == "Sin informar":
+                continue
             segs.append(dict(etiqueta=f"{et(d)}: {v}", dims=((d, v),), ids=frozenset(g.index), nivel1=True))
     for a, b in CRUCES:
         if df[a].nunique() < 2 or df[b].nunique() < 2:
